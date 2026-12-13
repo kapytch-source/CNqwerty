@@ -138,6 +138,24 @@ def test_settings_store_roundtrip(tmp_path: Path) -> None:
     assert SettingsStore(path).word_hotkey == "Ctrl+Alt+D"
 
 
+def test_settings_store_log_enabled(tmp_path: Path) -> None:
+    """log_enabled по умолчанию True; сохранение сохраняет флаг."""
+    path = tmp_path / "settings.json"
+    store = SettingsStore(path)
+    # В свежем файле нет ключа log_enabled — лог включён по умолчанию.
+    assert store.log_enabled is True
+
+    store.save(hotkey="Ctrl+Alt+P", autostart=False, log_enabled=False)
+    assert SettingsStore(path).log_enabled is False
+
+    store.save(hotkey="Ctrl+Alt+P", autostart=False, log_enabled=True)
+    assert SettingsStore(path).log_enabled is True
+
+    # Старый файл без поля log_enabled читается как включённый.
+    path.write_text('{"hotkey": "Ctrl+Alt+P"}', encoding="utf-8")
+    assert SettingsStore(path).log_enabled is True
+
+
 def test_settings_store_corrupt(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_text("{сломанный json", encoding="utf-8")
@@ -233,7 +251,7 @@ def test_apply_settings_bad_hotkey(tmp_path: Path) -> None:
     """Битый хоткей — ошибка, реестр и хранилище не трогаются."""
     store = SettingsStore(tmp_path / "s.json")
     dictionary = tmp_path / "dict.txt"
-    dictionary.write_text("====>тест<====\n", encoding="utf-8")
+    dictionary.write_text("тест\n", encoding="utf-8")
     app = TrayApp(FakeSwitcher(), tmp_path / "l", tmp_path / "f", store=store)
     error = app._apply_settings(store, "мусор", False, str(dictionary))
     assert error is not None and "не разобран" in error
@@ -252,9 +270,9 @@ def test_apply_settings_bad_dict(tmp_path: Path) -> None:
 def test_apply_settings_dict_reload(tmp_path: Path) -> None:
     """Смена пути к словарю зовёт ре загрузчик с новым путём."""
     old = tmp_path / "old.txt"
-    old.write_text("====>старое<====\n", encoding="utf-8")
+    old.write_text("старое\n", encoding="utf-8")
     new = tmp_path / "new.txt"
-    new.write_text("====>новое<====\n", encoding="utf-8")
+    new.write_text("новое\n", encoding="utf-8")
     store = SettingsStore(tmp_path / "s.json")
     calls: list[Path] = []
 
@@ -287,7 +305,7 @@ def test_settings_window_via_menu(tmp_path: Path) -> None:
     store = SettingsStore(tmp_path / "settings.json")
     store.save(hotkey="Ctrl+Alt+J", autostart=False)
     dictionary = tmp_path / "dict.txt"
-    dictionary.write_text("====>тест<====\n", encoding="utf-8")
+    dictionary.write_text("тест\n", encoding="utf-8")
     switcher = FakeSwitcher()
     app = TrayApp(
         switcher,

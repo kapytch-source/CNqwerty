@@ -179,8 +179,13 @@ class SettingsStore:
 
     @property
     def dict_path(self) -> str:
-        """Путь к словарю ('' — не задан, используется default)."""
+        """Абсолютный путь к словарю (пустая строка, если не задан)."""
         return self._data.get("dict_path", "")
+
+    @property
+    def log_enabled(self) -> bool:
+        """Флаг ведения лога (по умолчанию включён)."""
+        return self._data.get("log_enabled", "true") == "true"
 
     def save(
         self,
@@ -188,6 +193,7 @@ class SettingsStore:
         autostart: bool,
         dict_path: str = "",
         word_hotkey: str = "",
+        log_enabled: bool = True,
     ) -> None:
         """Сохраняет настройки; ошибка записи только логируется."""
         self._data = {
@@ -195,6 +201,7 @@ class SettingsStore:
             "word_hotkey": word_hotkey.strip(),
             "autostart": "true" if autostart else "false",
             "dict_path": dict_path.strip(),
+            "log_enabled": "true" if log_enabled else "false",
         }
         try:
             self._path.write_text(

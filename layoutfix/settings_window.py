@@ -55,8 +55,8 @@ IDC_ARROW = 32512  # MAKEINTRESOURCE(32512) — стандартный курс�
 HOTKEY_PRESETS = ("Ctrl+Alt+P", "Ctrl+Alt+D", "Ctrl+Alt+Space", "Ctrl+Alt+N")
 
 # Колбэк применения: (хоткей паузы, хоткей добавления слова, автозапуск,
-# путь к словарю) -> текст ошибки или None.
-ApplyCallback = Callable[[str, str, bool, str], str | None]
+# путь к словарю, флаг ведения лога) -> текст ошибки или None.
+ApplyCallback = Callable[[str, str, bool, str, bool], str | None]
 
 _CLASS_SEQ = itertools.count(1)
 
@@ -183,8 +183,8 @@ win32.kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 # WNDPROC/WNDCLASSEXW — общие с tray (импортированы выше).
 
 # Размеры окна: клиентская область и раскладка элементов.
-_CLIENT_W = 380
-_CLIENT_H = 292
+_CLIENT_W = 440
+_CLIENT_H = 330
 
 
 class SettingsWindow:
@@ -197,17 +197,22 @@ class SettingsWindow:
         on_apply: ApplyCallback,
         current_dict: str = "",
         current_word_hotkey: str = "",
+        current_log_enabled: bool = True,
+        log_path: str = "",
     ) -> None:
         self._hotkey = current_hotkey
         self._word_hotkey = current_word_hotkey
         self._autostart = autostart
         self._dict_path = current_dict
+        self._log_enabled = current_log_enabled
+        self._log_path = log_path
         self._on_apply = on_apply
         self._hwnd: int | None = None
         self._combo: int | None = None
         self._word_combo: int | None = None
         self._edit: int | None = None
         self._checkbox: int | None = None
+        self._log_checkbox: int | None = None
         # Колбэк окна: держим ссылку, иначе GC соберёт WNDPROC.
         self._proc: object | None = None
 
@@ -371,11 +376,31 @@ class SettingsWindow:
             int(self._autostart),
             0,  # BM_SETCHECK
         )
+        self._log_checkbox = self._make_control(
+            hwnd,
+            button,
+            "Вести лог",
+            12,
+            242,
+            260,
+            22,
+            BS_AUTOCHECKBOX | WS_TABSTOP,
+        )
+        user32.SendMessageW(
+            self._log_checkbox,
+            0x00F1,
+            int(self._log_enabled),
+            0,  # BM_SETCHECK
+        )
+        log_label = (
+            f"Лог: {self._log_path}" if self._log_path else "Лог: (путь недоступен)"
+        )
+        self._make_control(hwnd, static, log_label, 12, 268, 416, 16, 0)
         self._make_control(
-            hwnd, button, "Сохранить", 12, 246, 120, 30, WS_TABSTOP, ID_SAVE
+            hwnd, button, "Сохранить", 12, 292, 120, 30, WS_TABSTOP, ID_SAVE
         )
         self._make_control(
-            hwnd, button, "Закрыть", 144, 246, 120, 30, WS_TABSTOP, ID_CLOSE
+            hwnd, button, "Закрыть", 144, 292, 120, 30, WS_TABSTOP, ID_CLOSE
         )
 
     def _make_control(
@@ -453,7 +478,14 @@ class SettingsWindow:
             checked = bool(
                 user32.SendMessageW(self._checkbox, 0x00F0, 0, 0)
             )  # BM_GETCHECK
-        error = self._on_apply(hotkey_text, word_hotkey_text, checked, dict_text)
+        log_checked = False
+        if self._log_checkbox:
+            log_checked = bool(
+                user32.SendMessageW(self._log_checkbox, 0x00F0, 0, 0)
+            )  # BM_GETCHECK
+        error = self._on_apply(
+            hotkey_text, word_hotkey_text, checked, dict_text, log_checked
+        )
         if error:
             user32.MessageBoxW(hwnd, error, "Настройки", MB_OK | MB_ICONWARNING)
         else:

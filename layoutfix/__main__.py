@@ -219,20 +219,41 @@ def _load_valid(dict_path: Path) -> frozenset[str] | None:
     return valid
 
 
+_log_handler: logging.Handler | None = None
+
+
 def _setup_tray_logging(verbose: bool) -> Path:
     """Файловый лог для трей-режима: окна консоли нет, stderr тоже."""
+    global _log_handler
     base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "layoutfix"
     base.mkdir(parents=True, exist_ok=True)
     path = base / "layoutfix.log"
     handler = RotatingFileHandler(
-        path, maxBytes=512_000, backupCount=2, encoding="utf-8"
+        path, maxBytes=512_000, backupCount=2, encoding="utf-8", delay=True
     )
     handler.setFormatter(
         logging.Formatter("%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     )
     logger.setLevel(logging.DEBUG if verbose else logging.INFO)
     logger.addHandler(handler)
+    _log_handler = handler
     return path
+
+
+def set_logging_enabled(enabled: bool) -> None:
+    """Включает/выключает запись в файловый лог (трей-режим).
+
+    Выключение снимает handler с логгера ``layoutfix`` — записи дочерних
+    логгеров (``layoutfix.*``) перестают доходить до файла. Включение
+    возвращает тот же handler (файл не переоткрывается).
+    """
+    if _log_handler is None:
+        return
+    if enabled:
+        if _log_handler not in logger.handlers:
+            logger.addHandler(_log_handler)
+    elif _log_handler in logger.handlers:
+        logger.removeHandler(_log_handler)
 
 
 def _run_tray(args: argparse.Namespace) -> int:
@@ -246,13 +267,16 @@ def _run_tray(args: argparse.Namespace) -> int:
         )
         return 0
     log_path = _setup_tray_logging(args.verbose)
-    logger.info("Запуск layoutfix (трей-режим), лог: %s", log_path)
     store: SettingsStore | None
     try:
         store = SettingsStore(settings_path())
     except OSError as exc:
         logger.error("Хранилище настроек недоступно: %s", exc)
         store = None
+    log_enabled = store.log_enabled if store else True
+    set_logging_enabled(log_enabled)
+    if log_enabled:
+        logger.info("Запуск layoutfix (трей-режим), лог: %s", log_path)
     # Приоритет пути к словарю: --dict в CLI > сохранённый в настройках > дефолт.
     dict_path = (
         args.dict
@@ -280,6 +304,7 @@ def _run_tray(args: argparse.Namespace) -> int:
         dict_path=dict_path,
         on_dict_change=switcher.reload_dict,
         word_adder=WordAdder(switcher, dict_path),
+        on_log_toggle=set_logging_enabled,
     )
     try:
         app.run()

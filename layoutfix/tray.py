@@ -270,6 +270,7 @@ class TrayApp:
         dict_path: Path | None = None,
         on_dict_change: Callable[[Path], str | None] | None = None,
         word_adder: WordAdder | None = None,
+        on_log_toggle: Callable[[bool], None] | None = None,
     ) -> None:
         self._switcher = switcher
         self._log_path = log_path
@@ -278,6 +279,7 @@ class TrayApp:
         self._dict_path = dict_path
         self._on_dict_change = on_dict_change
         self._word_adder = word_adder
+        self._on_log_toggle = on_log_toggle
         self._hwnd: int | None = None
         self._nid: NOTIFYICONDATAW | None = None
         self._proc: object | None = None  # держим ссылку, иначе GC соберёт колбэк
@@ -539,8 +541,10 @@ class TrayApp:
             autostart=autostart_is_set(),
             current_dict=str(self._dict_path) if self._dict_path else "",
             current_word_hotkey=store.word_hotkey,
-            on_apply=lambda hk, whk, auto, dp: self._apply_settings(
-                store, hk, auto, dp, whk
+            current_log_enabled=store.log_enabled,
+            log_path=str(self._log_path),
+            on_apply=lambda hk, whk, auto, dp, le: self._apply_settings(
+                store, hk, auto, dp, whk, le
             ),
         )
         try:
@@ -555,6 +559,7 @@ class TrayApp:
         autostart: bool,
         dict_text: str,
         word_hotkey_text: str = "",
+        log_enabled: bool = True,
     ) -> str | None:
         """Применяет настройки из окна; текст ошибки или None при успехе."""
         text = hotkey_text.strip()
@@ -606,15 +611,20 @@ class TrayApp:
             autostart=autostart,
             dict_path=str(dict_path),
             word_hotkey=word_text,
+            log_enabled=log_enabled,
         )
         self._dict_path = dict_path
         logger.info(
-            "Настройки: пауза=%s, добавление слова=%s, автозапуск=%s, словарь=%s",
+            "Настройки: пауза=%s, добавление слова=%s, автозапуск=%s,"
+            " словарь=%s, лог=%s",
             text or "выключен",
             word_text or "выключен",
             autostart,
             dict_path,
+            log_enabled,
         )
+        if self._on_log_toggle is not None:
+            self._on_log_toggle(log_enabled)
         return None
 
     def _open_log(self) -> None:
