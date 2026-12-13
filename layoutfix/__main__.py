@@ -155,6 +155,11 @@ class AutoSwitcher:
             return self._handler.feed(KeyEvent(char=None, modifier_held=True))
         if vk == VK_BACK:
             return self._handler.feed(KeyEvent(char=None, is_backspace=True))
+        if vk == VK_RETURN:
+            # Enter — граница слова. ToUnicodeEx для VK_RETURN возвращает 0
+            # (Enter — управляющая клавиша, не символ), поэтому подаём '\n'
+            # явно: он есть в BOUNDARIES, и движок проверит накопленное слово.
+            return self._handler.feed(KeyEvent(char="\n"))
         hkl = win32.foreground_thread_hkl()
         char = key_to_char(vk, scan, hkl)
         return self._handler.feed(KeyEvent(char=char))

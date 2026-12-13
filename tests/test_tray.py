@@ -13,6 +13,7 @@ import pytest
 
 from layoutfix import tray, win32
 from layoutfix.__main__ import AutoSwitcher, _acquire_single_instance
+from layoutfix.engine import Correction, KeyEvent
 from layoutfix.tray import TrayApp, TrayError
 
 VALID = frozenset({"привет", "test"})
@@ -34,6 +35,24 @@ def test_paused_on_key_returns_false() -> None:
     switcher.set_paused(True)
     # VK_SPACE = 0x20, флаги без LLKHF_INJECTED.
     assert switcher.on_key(0x20, 0x00, 0x00, 0x0104) is False
+    assert switcher._handler.buffer.word == ""
+
+
+def test_on_key_enter_is_word_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enter — граница слова: on_key подаёт движку '\n' явно (ToUnicodeEx для
+    VK_RETURN возвращает 0), поэтому накопленное слово проверяется и
+    конвертируется, а не сбрасывается как спецклавиша."""
+    monkeypatch.setattr(win32, "any_modifier_held", lambda: False)
+    switcher = AutoSwitcher(VALID, dry_run=True)
+    corrections: list[Correction] = []
+    switcher._handler._on_correction = corrections.append
+    for char in "ghbdtn":
+        switcher._handler.feed(KeyEvent(char=char))
+    # Enter (VK_RETURN = 0x0D, keydown) должен сработать как граница.
+    switcher.on_key(0x0D, 0x28, 0x00, 0x0100)
+    assert len(corrections) == 1, "Enter не сработал как граница слова"
+    assert corrections[0].replacement == "привет"
+    assert corrections[0].boundary == "\n"
     assert switcher._handler.buffer.word == ""
 
 
