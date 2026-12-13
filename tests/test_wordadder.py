@@ -95,13 +95,13 @@ def test_get_selected_text_insert_fallback(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_append_main_word(tmp_path: Path) -> None:
-    """Допись в словарь Mahou: формат записи, разделитель, lowercase."""
+    """Допись в основной словарь: формат записи, разделитель, lowercase."""
     path = tmp_path / "AS_dict.txt"
-    path.write_text("====>привет<====", encoding="utf-8")  # без завершающего \n
+    path.write_text("привет", encoding="utf-8")  # без завершающего \n
     append_main_word(path, "Кю")
     append_main_word(path, "ghbdtn")
     lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines == ["====>привет<====", "====>кю<====", "====>ghbdtn<===="]
+    assert lines == ["привет", "кю", "ghbdtn"]
     assert load_word_set(path) == frozenset({"привет", "кю", "ghbdtn"})
 
 
@@ -176,7 +176,7 @@ def test_wordadder_flow_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 def test_switcher_add_word(tmp_path: Path) -> None:
     """add_word дописывает в основной словарь и обновляет набор движка."""
     dict_path = tmp_path / "AS_dict.txt"
-    dict_path.write_text("====>test<====\n", encoding="utf-8")
+    dict_path.write_text("test\n", encoding="utf-8")
     switcher = AutoSwitcher(load_word_set(dict_path), dry_run=True, dict_path=dict_path)
 
     assert switcher.add_word("кю") == "added"
@@ -189,7 +189,7 @@ def test_switcher_add_word(tmp_path: Path) -> None:
 
     # Смена словаря подменяет набор слов и путь для будущих записей.
     new_dict = tmp_path / "new.txt"
-    new_dict.write_text("====>новое<====\n", encoding="utf-8")
+    new_dict.write_text("новое\n", encoding="utf-8")
     assert switcher.reload_dict(new_dict) is None
     assert switcher._handler._valid == frozenset({"новое"})
     assert switcher.add_word("ещё") == "added"  # пишется уже в new_dict
