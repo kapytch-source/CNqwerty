@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from layoutfix.engine import (
-    BOUNDARIES,
+    STRONG_BOUNDARIES,
     Correction,
     KeyEvent,
     KeyHandler,
@@ -12,6 +12,10 @@ from layoutfix.engine import (
 )
 
 VALID = frozenset({"привет", "hello", "ок"})
+
+# Словарь для тестов символов-близнецов: слова с «б»/«ю» и амбивалентная
+# пара (стол / столб) для проверки приоритета пунктуации над буквой.
+SOFT_VALID = frozenset({"привет", "дуб", "изба", "юность", "стол", "столб"})
 
 
 def test_buffer_push_and_word() -> None:
@@ -68,8 +72,12 @@ def test_decide_preserves_case() -> None:
     assert correction.replacement == "Привет"
 
 
-def _make_handler(corrections: list[Correction], dry_run: bool = False) -> KeyHandler:
-    return KeyHandler(VALID, corrections.append, dry_run=dry_run)
+def _make_handler(
+    corrections: list[Correction],
+    dry_run: bool = False,
+    valid: frozenset[str] = VALID,
+) -> KeyHandler:
+    return KeyHandler(valid, corrections.append, dry_run=dry_run)
 
 
 def test_handler_converts_on_space() -> None:
@@ -153,7 +161,7 @@ def test_handler_empty_boundary_passes() -> None:
 
 
 def test_all_boundaries_work() -> None:
-    for boundary in BOUNDARIES:
+    for boundary in STRONG_BOUNDARIES:
         corrections: list[Correction] = []
         handler = _make_handler(corrections)
         for char in "ghbdtn":
@@ -173,6 +181,67 @@ def test_handler_punctuation_boundaries() -> None:
         assert len(corrections) == 1
         assert corrections[0].boundary == boundary
         assert corrections[0].replacement == "привет"
+
+
+def test_soft_char_defers_to_strong_boundary() -> None:
+    """«,» и «.» не триггерят замену сами — токен разбирается на сильной границе."""
+    corrections: list[Correction] = []
+    handler = _make_handler(corrections)
+    for char in "ghbdtn":
+        handler.feed(KeyEvent(char=char))
+    # Запятая — символ-близнец: копится в токен, замены ещё нет.
+    assert handler.feed(KeyEvent(char=",")) is False
+    assert corrections == []
+    assert handler.buffer.word == "ghbdtn,"
+    # На пробеле токен разбирается: «привет,» с сохранённой запятой.
+    assert handler.feed(KeyEvent(char=" ")) is True
+    assert len(corrections) == 1
+    assert corrections[0].typed == "ghbdtn,"
+    assert corrections[0].replacement == "привет,"
+
+
+def test_word_ending_in_b_converts() -> None:
+    """Хвостовая «б» (клавиша ',') — буква слова, когда остаток не слово."""
+    corrections: list[Correction] = []
+    handler = _make_handler(corrections, valid=SOFT_VALID)
+    for char in "le,":  # «дуб»
+        handler.feed(KeyEvent(char=char))
+    assert handler.feed(KeyEvent(char=" ")) is True
+    assert len(corrections) == 1
+    assert corrections[0].replacement == "дуб"
+
+
+def test_word_with_b_inside_converts() -> None:
+    """«б» внутри слова (клавиша ',') конвертируется вместе со словом."""
+    corrections: list[Correction] = []
+    handler = _make_handler(corrections, valid=SOFT_VALID)
+    for char in "bp,f":  # «изба»
+        handler.feed(KeyEvent(char=char))
+    assert handler.feed(KeyEvent(char=" ")) is True
+    assert len(corrections) == 1
+    assert corrections[0].replacement == "изба"
+
+
+def test_word_with_yu_inside_converts() -> None:
+    """«ю» (клавиша '.') внутри слова конвертируется вместе со словом."""
+    corrections: list[Correction] = []
+    handler = _make_handler(corrections, valid=SOFT_VALID)
+    for char in ".yjcnm":  # «юность» (ь — клавиша m)
+        handler.feed(KeyEvent(char=char))
+    assert handler.feed(KeyEvent(char=" ")) is True
+    assert len(corrections) == 1
+    assert corrections[0].replacement == "юность"
+
+
+def test_trailing_comma_prefers_punctuation() -> None:
+    """Амбивалентный хвост ',' — пунктуация в приоритете: «стол,» не «столб»."""
+    corrections: list[Correction] = []
+    handler = _make_handler(corrections, valid=SOFT_VALID)
+    for char in "cnjk,":  # «стол» + запятая; «столб» — тоже слово
+        handler.feed(KeyEvent(char=char))
+    assert handler.feed(KeyEvent(char=" ")) is True
+    assert len(corrections) == 1
+    assert corrections[0].replacement == "стол,"
 
 
 def test_colon_inside_number_does_not_correct() -> None:
