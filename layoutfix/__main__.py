@@ -27,7 +27,10 @@ from .tray import TrayApp, TrayError
 from .win32 import (
     LLKHF_INJECTED,
     VK_BACK,
+    VK_LSHIFT,
     VK_RETURN,
+    VK_RSHIFT,
+    VK_SHIFT,
     KeyboardHook,
     current_layout_lang,
     key_to_char,
@@ -160,6 +163,16 @@ class AutoSwitcher:
             # (Enter — управляющая клавиша, не символ), поэтому подаём '\n'
             # явно: он есть в BOUNDARIES, и движок проверит накопленное слово.
             return self._handler.feed(KeyEvent(char="\n"))
+        if vk in (VK_SHIFT, VK_LSHIFT, VK_RSHIFT):
+            # Shift — чистый модификатор: сам по себе не вводит текст и не
+            # двигает курсор. Но его keydown даёт char=None, а feed при
+            # char=None сбрасывает буфер слова. «!», «?», «:», «&» печатаются
+            # через Shift, поэтому этот сброс стирал накопленное слово раньше
+            # прихода знака (и ломал слова с заглавными буквами внутри).
+            # В LL-хуке физический Shift приходит как VK_LSHIFT/VK_RSHIFT
+            # (0xA0/0xA1), а не генерический VK_SHIFT (0x10) — ловим все три.
+            # Пропускаем Shift — буфер не трогаем.
+            return False
         hkl = win32.foreground_thread_hkl()
         char = key_to_char(vk, scan, hkl)
         return self._handler.feed(KeyEvent(char=char))

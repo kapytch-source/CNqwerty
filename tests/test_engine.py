@@ -162,6 +162,28 @@ def test_all_boundaries_work() -> None:
         assert len(corrections) == 1, f"граница {boundary!r} не сработала"
 
 
+def test_handler_punctuation_boundaries() -> None:
+    """Границы «!», «?», «:», «&»: слово заменяется, граница сохраняется."""
+    for boundary in ("!", "?", ":", "&"):
+        corrections: list[Correction] = []
+        handler = _make_handler(corrections)
+        for char in "ghbdtn":
+            handler.feed(KeyEvent(char=char))
+        assert handler.feed(KeyEvent(char=boundary)) is True
+        assert len(corrections) == 1
+        assert corrections[0].boundary == boundary
+        assert corrections[0].replacement == "привет"
+
+
+def test_colon_inside_number_does_not_correct() -> None:
+    """: внутри числа/времени не даёт ложной замены — цифры не конвертируются."""
+    corrections: list[Correction] = []
+    handler = _make_handler(corrections)
+    for char in "12:30":
+        handler.feed(KeyEvent(char=char))
+    assert corrections == []
+
+
 def test_set_valid_swaps_dictionary() -> None:
     """set_valid подменяет словарь на лету: буфер сбрасывается, правки идут."""
     corrections: list[Correction] = []

@@ -56,6 +56,62 @@ def test_on_key_enter_is_word_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
     assert switcher._handler.buffer.word == ""
 
 
+@pytest.mark.parametrize(
+    "shift_vk",
+    [0x10, 0xA0, 0xA1],  # VK_SHIFT, VK_LSHIFT, VK_RSHIFT
+    ids=["VK_SHIFT", "VK_LSHIFT", "VK_RSHIFT"],
+)
+def test_shift_keydown_does_not_reset_buffer(
+    monkeypatch: pytest.MonkeyPatch, shift_vk: int
+) -> None:
+    """Регрессия на «!», «?», «:» — keydown самого модификатора Shift не должен
+    сбрасывать буфер слова. Эти знаки печатаются через Shift, а раньше keydown
+    Shift доходил до feed с char=None и стирал накопленное слово раньше прихода
+    знака — из-за чего замена не срабатывала. В LL-хуке физический Shift приходит
+    как VK_LSHIFT/VK_RSHIFT (0xA0/0xA1), а не генерический VK_SHIFT (0x10) —
+    ловим все три."""
+    monkeypatch.setattr(win32, "any_modifier_held", lambda: False)
+    monkeypatch.setattr(win32, "foreground_thread_hkl", lambda: 0)
+    switcher = AutoSwitcher(VALID, dry_run=True)
+    for char in "ghbdtn":
+        switcher._handler.feed(KeyEvent(char=char))
+    assert switcher._handler.buffer.word == "ghbdtn"
+    # Shift keydown: с фиксом пропускается, буфер живёт.
+    assert switcher.on_key(shift_vk, 0x2A, 0x00, 0x0100) is False
+    assert switcher._handler.buffer.word == "ghbdtn", (
+        "keydown Shift сбросил буфер слова — «!», «?», «:» перестанут работать"
+    )
+
+
+def test_shift_then_exclamation_triggers_correction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end воспроизведение сценария пользователя: набираем ghbdtn,
+    затем жмём «!» (Shift+1). keydown Shift должен быть пропущен, а «!» —
+    сработать как граница слова и конвертировать накопленное слово."""
+    monkeypatch.setattr(win32, "any_modifier_held", lambda: False)
+    monkeypatch.setattr(win32, "foreground_thread_hkl", lambda: 0)
+    # «1» (vk=0x31) при зажатом Shift даёт «!»; прочие клавиши — None.
+    monkeypatch.setattr(
+        "layoutfix.__main__.key_to_char",
+        lambda vk, scan, hkl: "!" if vk == 0x31 else None,
+    )
+    switcher = AutoSwitcher(VALID, dry_run=True)
+    corrections: list[Correction] = []
+    switcher._handler._on_correction = corrections.append
+    for char in "ghbdtn":
+        switcher._handler.feed(KeyEvent(char=char))
+    # keydown Shift (VK_LSHIFT = 0xA0 — физический левый Shift): пропускается,
+    # буфер сохраняется.
+    switcher.on_key(0xA0, 0x2A, 0x00, 0x0100)
+    assert switcher._handler.buffer.word == "ghbdtn"
+    # «1» с Shift (= «!»): граница — слово конвертируется.
+    switcher.on_key(0x31, 0x02, 0x00, 0x0100)
+    assert len(corrections) == 1, "«!» после Shift не дал замены"
+    assert corrections[0].replacement == "привет"
+    assert corrections[0].boundary == "!"
+
+
 def test_single_instance_mutex(monkeypatch: pytest.MonkeyPatch) -> None:
     """Второй вызов в том же процессе видит существующий мьютекс."""
     # Имя мьютекса уникально: живой запущенный экземпляр не должен влиять.
