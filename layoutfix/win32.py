@@ -300,30 +300,72 @@ def press_vk(vk: int, keyup: bool = False, unicode_char: int = 0) -> None:
     )
 
 
-def _type_one_unicode(code: int) -> None:
-    """Одно unicode-нажатие: пара keydown+keyup (иначе клавиша 'залипает')."""
-    press_vk(0, unicode_char=code)
-    press_vk(0, unicode_char=code, keyup=True)
+def _kb(w_vk: int, w_scan: int, dw_flags: int) -> _KEYBDINPUT:
+    """Собирает полностью инициализированный KEYBDINPUT (time/extraInfo = 0)."""
+    return _KEYBDINPUT(wVk=w_vk, wScan=w_scan, dwFlags=dw_flags, time=0, dwExtraInfo=0)
 
 
-def type_unicode(text: str) -> None:
-    """Печатает текст посимвольно вне зависимости от раскладки."""
+# Максимум событий клавиатуры в одном вызове SendInput. Пакетная отправка при
+# замене слова резко сокращает число системных вызовов; чанк ограничивает
+# размер одного массива, сохраняя атомарность для реальных слов.
+_SENDINPUT_CHUNK = 128
+
+
+def send_key_events(events: list[_KEYBDINPUT]) -> None:
+    """Отправляет список клавиатурных событий пакетом через SendInput.
+
+    События отправляются чанками (до _SENDINPUT_CHUNK за вызов). Меньше
+    системных вызовов — и замена слова атомарна: backspace-и и новые символы
+    уходят одним пакетом, ввод пользователя не вмешивается между ними.
+    """
+    if not events:
+        return
+    for start in range(0, len(events), _SENDINPUT_CHUNK):
+        chunk = events[start : start + _SENDINPUT_CHUNK]
+        array = (_INPUT * len(chunk))(
+            *[_INPUT(type=INPUT_KEYBOARD, anonymous=_INPUTUNION(ki=ki)) for ki in chunk]
+        )
+        sent = user32.SendInput(len(chunk), array, ctypes.sizeof(_INPUT))
+        if sent != len(chunk):
+            raise OSError(f"SendInput failed: error {ctypes.GetLastError()}")
+
+
+def backspace_events(count: int) -> list[_KEYBDINPUT]:
+    """Список событий для `count` нажатий Backspace (keydown+keyup каждое)."""
+    events: list[_KEYBDINPUT] = []
+    for _ in range(count):
+        events.append(_kb(VK_BACK, 0, 0))
+        events.append(_kb(VK_BACK, 0, KEYEVENTF_KEYUP))
+    return events
+
+
+def _append_unicode_pair(events: list[_KEYBDINPUT], code: int) -> None:
+    """Добавляет в `events` пару keydown+keyup unicode-символа `code`."""
+    events.append(_kb(0, code, KEYEVENTF_UNICODE))
+    events.append(_kb(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+
+
+def unicode_events(text: str) -> list[_KEYBDINPUT]:
+    """Список событий unicode-печати `text` вне зависимости от раскладки.
+
+    Суррогатные пары (редкие символы вне BMP) раскрываются в две пары
+    keydown+keyup — так же, как делал посимвольный SendInput.
+    """
+    events: list[_KEYBDINPUT] = []
     for char in text:
         code = ord(char)
-        # Суррогатные пары (редкие символы вне BMP) — два события.
         if code > 0xFFFF:
             code -= 0x10000
-            _type_one_unicode(0xD800 + (code >> 10))
-            _type_one_unicode(0xDC00 + (code & 0x3FF))
+            _append_unicode_pair(events, 0xD800 + (code >> 10))
+            _append_unicode_pair(events, 0xDC00 + (code & 0x3FF))
         else:
-            _type_one_unicode(code)
+            _append_unicode_pair(events, code)
+    return events
 
 
-def press_backspaces(count: int) -> None:
-    """Отправляет `count` нажатий Backspace."""
-    for _ in range(count):
-        press_vk(VK_BACK)
-        press_vk(VK_BACK, keyup=True)
+def vk_events(vk: int) -> list[_KEYBDINPUT]:
+    """Список событий нажатия+отпускания виртуального клавиша `vk`."""
+    return [_kb(vk, 0, 0), _kb(vk, 0, KEYEVENTF_KEYUP)]
 
 
 def _press_combo(mod_vk: int, key_vk: int) -> None:

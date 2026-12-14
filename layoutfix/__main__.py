@@ -15,6 +15,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from ctypes import wintypes as wt
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -34,9 +35,7 @@ from .win32 import (
     KeyboardHook,
     current_layout_lang,
     key_to_char,
-    press_backspaces,
     toggle_layout,
-    type_unicode,
 )
 from .wordadder import WordAdder
 
@@ -47,6 +46,9 @@ logger = logging.getLogger("layoutfix")
 DEFAULT_DICT = Path(__file__).resolve().parent.parent / "AS_dict.txt"
 # Стоп-файл: канал остановки, не зависящий от консольных сигналов.
 STOP_FLAG = Path(__file__).resolve().parent.parent / "stop.flag"
+# Порог «медленного» колбэка LL-хука (мс): дольше — пишем предупреждение,
+# потому что затяжной keydown-колбэк задерживает ввод в активном окне.
+_SLOW_CALLBACK_MS = 10.0
 
 # --- прототипы Win32 для мьютекса и диалога «уже запущен» ------------------
 _kernel32 = win32.kernel32
@@ -73,6 +75,23 @@ def _acquire_single_instance() -> bool:
     global _mutex_handle
     _mutex_handle = _kernel32.CreateMutexW(None, False, _MUTEX_NAME)
     return bool(_kernel32.GetLastError() != _ERROR_ALREADY_EXISTS)
+
+
+def _replacement_events(correction: Correction) -> list[win32._KEYBDINPUT]:
+    """Список клавиатурных событий для замены слова: backspace + слово + граница.
+
+    Enter передаётся настоящей клавишей VK_RETURN (unicode-символ '\n' не
+    даёт Enter во всех приложениях), остальные границы — unicode-символом:
+    точка и запятая в русской раскладке стоят на других клавишах, чем в
+    американской, а unicode-ввод от раскладки не зависит.
+    """
+    events = win32.backspace_events(len(correction.typed))
+    events += win32.unicode_events(correction.replacement)
+    if correction.boundary == "\n":
+        events += win32.vk_events(VK_RETURN)
+    else:
+        events += win32.unicode_events(correction.boundary)
+    return events
 
 
 class AutoSwitcher:
@@ -146,7 +165,29 @@ class AutoSwitcher:
         return None
 
     def on_key(self, vk: int, scan: int, flags: int, message: int) -> bool:
-        """Колбэк LL-хука. Возвращает True — подавить событие клавиши."""
+        """Колбэк LL-хука: замеряет время и делегирует обработке клавиши.
+
+        Колбэк вызывается на каждый keydown в потоке хука и блокирует ввод,
+        пока выполняется, — затяжные колбэки (например, замена длинного
+        слова) логируем предупреждением: они ощущаются как задержка клавиатуры.
+        """
+        started = time.monotonic()
+        try:
+            return self._handle_key(vk, scan, flags, message)
+        finally:
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            if elapsed_ms > _SLOW_CALLBACK_MS:
+                logger.warning(
+                    "Колбэк хука %.1f мс (vk=0x%02X) — возможна задержка ввода",
+                    elapsed_ms,
+                    vk,
+                )
+
+    def _handle_key(self, vk: int, scan: int, flags: int, message: int) -> bool:
+        """Фильтрация и подавление события клавиши (тело прежнего on_key).
+
+        Возвращает True — подавить событие клавиши.
+        """
         if flags & LLKHF_INJECTED:
             # Собственный ввод (backspace/слова от SendInput): буфер не трогаем,
             # иначе замена слова зациклится.
@@ -161,7 +202,7 @@ class AutoSwitcher:
         if vk == VK_RETURN:
             # Enter — граница слова. ToUnicodeEx для VK_RETURN возвращает 0
             # (Enter — управляющая клавиша, не символ), поэтому подаём '\n'
-            # явно: он есть в BOUNDARIES, и движок проверит накопленное слово.
+            # явно: он есть в STRONG_BOUNDARIES, движок проверит токен.
             return self._handler.feed(KeyEvent(char="\n"))
         if vk in (VK_SHIFT, VK_LSHIFT, VK_RSHIFT):
             # Shift — чистый модификатор: сам по себе не вводит текст и не
@@ -188,19 +229,11 @@ class AutoSwitcher:
         if self._dry_run:
             # В dry-режиме только логируем: текст и раскладку не трогаем.
             return
-        # 1. Граница подавлена, курсор сразу после неверного слова —
-        #    удаляем его по длине.
-        press_backspaces(len(correction.typed))
-        # 2. Вставляем правильное слово вне зависимости от раскладки.
-        type_unicode(correction.replacement)
-        # 3. Вставляем ту же границу (символ, а не клавишу: '.' в русской
-        #    раскладке стоит на другой клавише, чем в американской).
-        if correction.boundary == "\n":
-            win32.press_vk(VK_RETURN)
-            win32.press_vk(VK_RETURN, keyup=True)
-        else:
-            type_unicode(correction.boundary)
-        # 4. Переключаем раскладку, если слово было набрано в другой.
+        # Все события инъекции (backspace + слово + граница) уходят одним
+        # пакетом SendInput: меньше системных вызовов, и замена атомарна —
+        # ввод пользователя не вмешивается между backspace и новым словом.
+        win32.send_key_events(_replacement_events(correction))
+        # Переключаем раскладку, если слово было набрано в другой.
         current = current_layout_lang()
         if current != correction.target_lang and current in ("ru", "en"):
             logger.debug("Раскладка %s -> %s", current, correction.target_lang)
